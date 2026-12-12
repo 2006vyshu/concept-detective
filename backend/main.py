@@ -4,12 +4,14 @@ import json
 import os
 import sqlite3
 import uuid
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -26,6 +28,13 @@ API_KEY = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
 client = genai.Client(api_key=API_KEY) if API_KEY else None
 
 app = FastAPI(title="Concept Detective API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def utc_now() -> str:
@@ -69,35 +78,114 @@ def require_gemini() -> None:
         )
 
 
+
+def _extract_json_dict(raw_text: str) -> dict[str, Any]:
+    text = raw_text.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if lines and lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "```":
+            lines = lines[:-1]
+        text = "\n".join(lines).strip()
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("Gemini returned JSON in an unexpected format.")
+    return data
+
+
 def ask_gemini(prompt: str, *, temperature: float = 0.25) -> dict[str, Any]:
     require_gemini()
-    try:
-        response = client.models.generate_content(
-            model=MODEL_NAME,
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                temperature=temperature,
-                max_output_tokens=5000,
-            ),
-        )
-        raw_text = response.text or ""
-        data = json.loads(raw_text)
-        if not isinstance(data, dict):
-            raise ValueError("Gemini returned JSON in an unexpected format.")
-        return data
-    except HTTPException:
-        raise
-    except json.JSONDecodeError as exc:
-        raise HTTPException(status_code=502, detail="Gemini returned a response we couldn't read. Please try again.") from exc
-    except Exception as exc:
-        # Keep provider details out of the browser; the local terminal will show the server traceback.
-        print(f"Gemini request failed: {type(exc).__name__}: {exc}")
-        raise HTTPException(
-            status_code=502,
-            detail="Gemini could not complete the request. Check your API key, model access and internet connection, then try again."
-        ) from exc
 
+    max_attempts = 4
+
+    for attempt in range(max_attempts):
+        try:
+            response = client.models.generate_content(
+                model=MODEL_NAME,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    response_mime_type="application/json",
+                    temperature=temperature,
+                    max_output_tokens=5000,
+                ),
+            )
+
+            raw_text = response.text or ""
+            return _extract_json_dict(raw_text)
+
+        except HTTPException:
+            raise
+
+        except (json.JSONDecodeError, ValueError) as exc:
+            print(
+                f"Gemini returned unreadable response "
+                f"(attempt {attempt + 1}/{max_attempts}): "
+                f"{type(exc).__name__}: {exc}"
+            )
+            if attempt < max_attempts - 1:
+                wait_seconds = 2 ** (attempt + 1)
+                time.sleep(wait_seconds)
+                continue
+            raise HTTPException(
+                status_code=502,
+                detail="Gemini returned a response we couldn't read. Please try again."
+            ) from exc
+
+        except Exception as exc:
+            error_code = (
+                getattr(exc, "code", None)
+                or getattr(exc, "status_code", None)
+            )
+
+            error_message = str(exc).upper()
+
+            temporary_error = (
+                error_code in (429, 500, 502, 503, 504)
+                or any(term in error_message for term in (
+                    "503",
+                    "UNAVAILABLE",
+                    "HIGH DEMAND",
+                    "RESOURCE_EXHAUSTED",
+                    "429",
+                    "500",
+                    "502",
+                    "504",
+                    "INTERNAL SERVER ERROR",
+                    "DEADLINE EXCEEDED",
+                    "TIMEOUT",
+                    "TIMED OUT",
+                    "CONNECTION",
+                ))
+            )
+
+            print(
+                f"Gemini request failed "
+                f"(attempt {attempt + 1}/{max_attempts}): "
+                f"{type(exc).__name__}: {exc}"
+            )
+
+            if temporary_error and attempt < max_attempts - 1:
+                wait_seconds = 2 ** (attempt + 1)
+                print(f"Retrying Gemini request in {wait_seconds} seconds...")
+                time.sleep(wait_seconds)
+                continue
+
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    "Gemini is temporarily unavailable. "
+                    "Please wait a little and try again."
+                    if temporary_error
+                    else "Gemini could not complete the request. "
+                         "Check your API key, model access and internet connection."
+                )
+            ) from exc
+
+    raise HTTPException(
+        status_code=502,
+        detail="Gemini could not complete the request. Please try again."
+    )
 
 class DiagnoseRequest(BaseModel):
     problem: str = Field(min_length=8, max_length=3000)
@@ -259,7 +347,7 @@ def diagnose(request: DiagnoseRequest) -> dict[str, Any]:
         question["total"] = len(questions)
         if not isinstance(question.get("options"), list) or len(question["options"]) != 4:
             raise HTTPException(status_code=502, detail="Gemini returned an invalid answer list.")
-        if not isinstance(question.get("correct_option"), int) or not 0 <= question["correct_option"] <= 3:
+        if type(question.get("correct_option")) is not int or not 0 <= question["correct_option"] <= 3:
             raise HTTPException(status_code=502, detail="Gemini returned an invalid answer key.")
 
     session_id = str(uuid.uuid4())
@@ -330,10 +418,19 @@ def submit_diagnostic_answer(request: AnswerRequest) -> dict[str, Any]:
     if not isinstance(quiz, list) or len(quiz) != 3:
         raise HTTPException(status_code=502, detail="Gemini could not create the learning quiz. Please try this diagnosis again.")
     for item in quiz:
+        if not isinstance(item, dict):
+            raise HTTPException(status_code=502, detail="Gemini returned an invalid quiz item.")
         if not isinstance(item.get("options"), list) or len(item["options"]) != 4:
             raise HTTPException(status_code=502, detail="Gemini returned an invalid quiz.")
-        if not isinstance(item.get("correct_option"), int) or not 0 <= item["correct_option"] <= 3:
+        if type(item.get("correct_option")) is not int or not 0 <= item["correct_option"] <= 3:
             raise HTTPException(status_code=502, detail="Gemini returned an invalid quiz answer key.")
+    if not isinstance(report.get("lesson"), dict):
+        report["lesson"] = {
+            "title": report.get("identified_gap") or "Concept review",
+            "explanation": report.get("gap_reason") or "Review the prerequisite concept above and try the practice quiz below.",
+            "example": "Work through each step slowly and verify the units and quantities before solving.",
+            "takeaway": "Focus on identifying the core concept before plugging values into formulas.",
+        }
 
     with get_db() as db:
         db.execute(
@@ -431,6 +528,14 @@ def read_history_item(session_id: str) -> dict[str, Any]:
         "updated_at": row["updated_at"],
     }
 
+
+
+@app.middleware("http")
+async def disable_frontend_cache(request: Request, call_next: Any) -> Any:
+    response = await call_next(request)
+    if not request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 # Serve the frontend and API from the same local origin.

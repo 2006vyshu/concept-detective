@@ -1,4 +1,19 @@
 
+const API_BASE = (() => {
+  const { protocol, hostname, port } = window.location;
+  if (protocol === "file:") {
+    return "http://127.0.0.1:8000";
+  }
+  if (["5500", "5501", "5502", "3000", "5173"].includes(port)) {
+    return `http://${hostname || "127.0.0.1"}:8000`;
+  }
+  return "";
+})();
+
+function apiUrl(path) {
+  return `${API_BASE}${path}`;
+}
+
 const problemForm = document.getElementById("problem-form");
 const problemInput = document.getElementById("problem-input");
 const subjectSelect = document.getElementById("subject-select");
@@ -42,6 +57,56 @@ function escapeHtml(value) {
     '"': "&quot;",
     "'": "&#039;"
   })[char]);
+}
+
+function formatErrorDetail(detail, fallbackMessage) {
+  if (typeof detail === "string" && detail.trim()) {
+    return detail;
+  }
+  if (Array.isArray(detail) && detail.length > 0) {
+    const messages = detail
+      .map((item) => (item && typeof item.msg === "string" ? item.msg : ""))
+      .filter(Boolean);
+    if (messages.length > 0) {
+      return messages.join(" ");
+    }
+  }
+  return fallbackMessage;
+}
+
+async function parseApiResponse(response, fallbackMessage) {
+  const rawText = await response.text();
+  let data = {};
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      if (!response.ok) {
+        throw new Error(fallbackMessage);
+      }
+      throw new Error("The server returned an unexpected response.");
+    }
+  }
+  if (!response.ok) {
+    throw new Error(formatErrorDetail(data?.detail, fallbackMessage));
+  }
+  return data;
+}
+
+function formatFetchError(error) {
+  if (error instanceof TypeError) {
+    const target = API_BASE || window.location.origin;
+    return new Error(
+      `Could not reach the backend server at ${target}. Make sure Uvicorn is running and open http://127.0.0.1:8000 in your browser.`
+    );
+  }
+  return error;
+}
+
+function setActiveNav(navId) {
+  document.querySelectorAll(".sidebar .nav-item").forEach((item) => {
+    item.classList.toggle("active", item.id === navId);
+  });
 }
 
 function scrollToLatest() {
@@ -157,6 +222,12 @@ problemForm.addEventListener("submit", async (event) => {
     return;
   }
 
+  if (problem.length < 8) {
+    showToast("Please write at least 8 characters so we have enough context.");
+    problemInput.focus();
+    return;
+  }
+
   lastProblem = problem;
   currentSessionId = null;
   currentQuestion = null;
@@ -180,7 +251,7 @@ problemForm.addEventListener("submit", async (event) => {
   );
 
   try {
-    const response = await fetch("/api/diagnose", {
+    const response = await fetch(apiUrl("/api/diagnose"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -191,11 +262,10 @@ problemForm.addEventListener("submit", async (event) => {
       })
     });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.detail || "The diagnosis request failed.");
-    }
+    const data = await parseApiResponse(
+      response,
+      "The diagnosis request failed."
+    );
 
     currentSessionId = data.session_id;
 
@@ -213,23 +283,26 @@ problemForm.addEventListener("submit", async (event) => {
     charCount.textContent = "0 / 3000";
 
     currentView = "conversation";
+    setActiveNav("new-session-nav");
     updateBreadcrumb("New diagnosis");
 
-  } catch (error) {
+  } catch (rawError) {
+    const error = formatFetchError(rawError);
     typingMessage.remove();
 
-    addAssistantMessage(`
+    const errorMessage = addAssistantMessage(`
       <h3>Let's try that again.</h3>
       <p>${escapeHtml(error.message)}</p>
       <p class="error-hint">
-        Check that the backend is running and that your Gemini API key is saved in the project's .env file.
+        Start the backend server from the <code>concept_detective</code> folder and open <code>http://127.0.0.1:8000</code> (with your Gemini API key in <code>.env</code>).
       </p>
-      <button class="text-button" type="button" id="retry-diagnosis">
+      <button class="text-button retry-diagnosis-btn" type="button">
         ↻ Try again
       </button>
     `);
 
-    document.getElementById("retry-diagnosis").addEventListener("click", () => {
+    errorMessage?.querySelector(".retry-diagnosis-btn")?.addEventListener("click", (btnEvent) => {
+      btnEvent.currentTarget.disabled = true;
       problemInput.value = problem;
       charCount.textContent = `${problem.length} / 3000`;
       problemForm.requestSubmit();
@@ -280,14 +353,23 @@ function renderDiagnostic(data) {
 // DIAGNOSTIC QUESTIONS
 // --------------------------------------------------
 
-function showDiagnosticQuestion(question) {
-  currentQuestion = question;
 
-  const options = (question.options || []).map((option, index) => `
+function showDiagnosticQuestion(question) {
+  if (!question || !Array.isArray(question.options)) {
+    addAssistantMessage(`
+      <p>We ran into an issue loading the next question. Please start a new diagnosis.</p>
+    `);
+    return;
+  }
+
+  currentQuestion = question;
+  const radioName = `answer-${escapeHtml(question.id || question.number || "q")}`;
+
+  const options = question.options.map((option, index) => `
     <label class="answer-option">
       <input
         type="radio"
-        name="answer"
+        name="${radioName}"
         value="${index}"
         required
       >
@@ -298,7 +380,7 @@ function showDiagnosticQuestion(question) {
     </label>
   `).join("");
 
-  addAssistantMessage(`
+  const message = addAssistantMessage(`
     <div class="chat-question">
       <span class="chat-step-label">QUICK KNOWLEDGE CHECK</span>
 
@@ -312,7 +394,7 @@ function showDiagnosticQuestion(question) {
         Checking: ${escapeHtml(question.concept)}
       </p>
 
-      <form id="diagnostic-answer-form" class="answer-options">
+      <form class="answer-options">
         ${options}
 
         <button class="primary-button" type="submit">
@@ -322,9 +404,8 @@ function showDiagnosticQuestion(question) {
     </div>
   `);
 
-  document
-    .getElementById("diagnostic-answer-form")
-    .addEventListener("submit", submitDiagnosticAnswer);
+  const answerForm = message?.querySelector(".answer-options");
+  answerForm?.addEventListener("submit", submitDiagnosticAnswer);
 }
 
 // --------------------------------------------------
@@ -333,12 +414,9 @@ function showDiagnosticQuestion(question) {
 
 async function submitDiagnosticAnswer(event) {
   event.preventDefault();
-
   const form = event.currentTarget;
 
-  const selected = form.querySelector(
-    'input[name="answer"]:checked'
-  );
+  const selected = form.querySelector('input[type="radio"]:checked');
 
   if (!selected) {
     showToast("Please select an answer first.");
@@ -355,7 +433,6 @@ async function submitDiagnosticAnswer(event) {
   };
 
   const button = form.querySelector("button");
-
   button.disabled = true;
 
   form.querySelectorAll("input").forEach((input) => {
@@ -368,8 +445,12 @@ async function submitDiagnosticAnswer(event) {
     "Checking your understanding..."
   );
 
+  await sendDiagnosticAnswer(selectedOption, typingMessage);
+}
+
+async function sendDiagnosticAnswer(selectedOption, typingMessage) {
   try {
-    const response = await fetch("/api/answer", {
+    const response = await fetch(apiUrl("/api/answer"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -381,11 +462,10 @@ async function submitDiagnosticAnswer(event) {
       })
     });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.detail || "Could not submit your answer.");
-    }
+    const data = await parseApiResponse(
+      response,
+      "Could not submit your answer."
+    );
 
     typingMessage.remove();
 
@@ -395,7 +475,6 @@ async function submitDiagnosticAnswer(event) {
       `);
 
       showDiagnosticQuestion(data.next_question);
-
     } else {
       addAssistantMessage(`
         <p>I've finished analysing your answers. I have a better idea of where we should start. 🎯</p>
@@ -404,83 +483,24 @@ async function submitDiagnosticAnswer(event) {
       renderLearningPatch(data.report);
     }
 
-  } catch (error) {
+  } catch (rawError) {
+    const error = formatFetchError(rawError);
     typingMessage.remove();
-
     showToast(error.message);
 
-    addAssistantMessage(`
+    const retryMessage = addAssistantMessage(`
       <p>I couldn't submit that answer. You can retry it below.</p>
-      <button class="text-button" type="button" id="retry-answer">
+      <button class="text-button retry-answer-btn" type="button">
         ↻ Retry answer
       </button>
     `);
 
-    document.getElementById("retry-answer").addEventListener("click", () => {
-      retryDiagnosticAnswer();
+    retryMessage?.querySelector(".retry-answer-btn")?.addEventListener("click", (btnEvent) => {
+      if (!lastSelectedAnswer || !currentQuestion) return;
+      btnEvent.currentTarget.disabled = true;
+      const retryTyping = showTypingMessage("Retrying your answer...");
+      sendDiagnosticAnswer(lastSelectedAnswer.selectedOption, retryTyping);
     });
-  }
-}
-
-function retryDiagnosticAnswer() {
-  if (!lastSelectedAnswer || !currentQuestion) return;
-
-  const { selectedOption, selectedLabel } = lastSelectedAnswer;
-
-  const typingMessage = showTypingMessage(
-    "Retrying your answer..."
-  );
-
-  const button = document.getElementById("retry-answer");
-
-  if (button) button.disabled = true;
-
-  sendDiagnosticAnswer(selectedOption, selectedLabel, typingMessage);
-}
-
-async function sendDiagnosticAnswer(selectedOption, selectedLabel, typingMessage) {
-  try {
-    const response = await fetch("/api/answer", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        session_id: currentSessionId,
-        question_id: currentQuestion.id,
-        selected_option: selectedOption
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.detail || "Could not submit your answer.");
-    }
-
-    typingMessage.remove();
-
-    if (data.status === "next_question") {
-      addAssistantMessage(`
-        <p>Thanks! Let's check one more concept before we identify the exact gap.</p>
-      `);
-
-      showDiagnosticQuestion(data.next_question);
-    } else {
-      addAssistantMessage(`
-        <p>I've finished analysing your answers. 🎯</p>
-      `);
-
-      renderLearningPatch(data.report);
-    }
-
-  } catch (error) {
-    typingMessage.remove();
-    showToast(error.message);
-
-    addAssistantMessage(`
-      <p>The retry didn't work. Please refresh the page or try again.</p>
-    `);
   }
 }
 
@@ -489,7 +509,15 @@ async function sendDiagnosticAnswer(selectedOption, selectedLabel, typingMessage
 // --------------------------------------------------
 
 function renderLearningPatch(report) {
+  if (!report) {
+    addAssistantMessage(`
+      <p>We couldn't load the learning report. Please start a new diagnosis.</p>
+    `);
+    return;
+  }
+
   quizQuestions = report.quiz || [];
+  const lesson = report.lesson || null;
 
   const concepts = (report.prerequisite_review || []).map((item) => `
     <div class="review-row">
@@ -551,23 +579,25 @@ function renderLearningPatch(report) {
       </div>
     </details>
 
-    <div class="lesson-card">
-      <div class="chat-step-label">A SHORT EXPLANATION</div>
+    ${lesson ? `
+      <div class="lesson-card">
+        <div class="chat-step-label">A SHORT EXPLANATION</div>
 
-      <h3>${escapeHtml(report.lesson.title)}</h3>
+        <h3>${escapeHtml(lesson.title)}</h3>
 
-      <p>${escapeHtml(report.lesson.explanation)}</p>
+        <p>${escapeHtml(lesson.explanation)}</p>
 
-      <div class="worked-example">
-        <strong>Let's see an example</strong>
-        <p>${escapeHtml(report.lesson.example)}</p>
+        <div class="worked-example">
+          <strong>Let's see an example</strong>
+          <p>${escapeHtml(lesson.example)}</p>
+        </div>
+
+        <p class="lesson-tip">
+          <strong>Remember:</strong>
+          ${escapeHtml(lesson.takeaway)}
+        </p>
       </div>
-
-      <p class="lesson-tip">
-        <strong>Remember:</strong>
-        ${escapeHtml(report.lesson.takeaway)}
-      </p>
-    </div>
+    ` : ""}
 
     <div class="quiz-card">
       <div class="chat-step-label">CHECK YOUR UNDERSTANDING</div>
@@ -630,7 +660,7 @@ async function submitQuiz(event) {
   button.textContent = "Checking your answers...";
 
   try {
-    const response = await fetch("/api/quiz-submit", {
+    const response = await fetch(apiUrl("/api/quiz-submit"), {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -641,11 +671,10 @@ async function submitQuiz(event) {
       })
     });
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.detail || "Could not check the quiz.");
-    }
+    const data = await parseApiResponse(
+      response,
+      "Could not check the quiz."
+    );
 
     const feedback = document.getElementById("quiz-feedback");
 
@@ -687,7 +716,8 @@ async function submitQuiz(event) {
       <p>Your quiz score: <strong>${escapeHtml(data.score)} / ${escapeHtml(data.total)}</strong></p>
     `);
 
-  } catch (error) {
+  } catch (rawError) {
+    const error = formatFetchError(rawError);
     showToast(error.message);
 
     button.disabled = false;
@@ -700,15 +730,19 @@ async function submitQuiz(event) {
 // --------------------------------------------------
 
 function showOverview() {
+  const wasViewingHistory = currentView === "previous-diagnosis";
   currentView = "overview";
+  setActiveNav("overview-nav");
 
   document.querySelector(".welcome-section")?.classList.remove("hidden");
   document.getElementById("diagnosis")?.classList.remove("hidden");
 
-  resultSection.classList.toggle(
-    "hidden",
-    !resultSection.innerHTML.trim()
-  );
+  if (wasViewingHistory) {
+    resultSection.innerHTML = "";
+  }
+
+  const hasLiveThread = Boolean(resultSection.querySelector("#chat-thread"));
+  resultSection.classList.toggle("hidden", !hasLiveThread);
 
   document.querySelector(".how-section")?.classList.remove("hidden");
 
@@ -794,6 +828,7 @@ async function openHistory() {
   createHistorySection();
 
   currentView = "history";
+  setActiveNav("history-nav");
 
   document.querySelector(".welcome-section")?.classList.add("hidden");
   document.getElementById("diagnosis")?.classList.add("hidden");
@@ -826,12 +861,8 @@ async function loadHistory() {
   empty.classList.add("hidden");
 
   try {
-    const response = await fetch("/api/history");
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.detail || "Could not load history.");
-    }
+    const response = await fetch(apiUrl("/api/history"));
+    const data = await parseApiResponse(response, "Could not load history.");
 
     historyItems = data.sessions || data.history || data || [];
 
@@ -884,7 +915,8 @@ async function loadHistory() {
       });
     });
 
-  } catch (error) {
+  } catch (rawError) {
+    const error = formatFetchError(rawError);
     list.innerHTML = `
       <div class="error-panel">
         <h3>Couldn't load history</h3>
@@ -915,14 +947,13 @@ async function openPreviousDiagnosis(sessionId) {
 
   try {
     const response = await fetch(
-      `/api/history/${encodeURIComponent(sessionId)}`
+      apiUrl(`/api/history/${encodeURIComponent(sessionId)}`)
     );
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.detail || "Could not open this diagnosis.");
-    }
+    const data = await parseApiResponse(
+      response,
+      "Could not open this diagnosis."
+    );
 
     currentSessionId = sessionId;
     currentQuestion = null;
@@ -1075,7 +1106,8 @@ async function openPreviousDiagnosis(sessionId) {
 
     scrollToLatest();
 
-  } catch (error) {
+  } catch (rawError) {
+    const error = formatFetchError(rawError);
     showToast(error.message);
     await loadHistory();
   }
@@ -1104,6 +1136,7 @@ function resetSession() {
   }
 
   showOverview();
+  setActiveNav("new-session-nav");
 
   problemInput.focus();
 
@@ -1116,6 +1149,11 @@ function resetSession() {
 // --------------------------------------------------
 // NAVIGATION
 // --------------------------------------------------
+
+document.getElementById("start-over")?.addEventListener(
+  "click",
+  resetSession
+);
 
 document.getElementById("new-session-nav").addEventListener(
   "click",
