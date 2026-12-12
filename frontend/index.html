@@ -1,0 +1,386 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100d20">
+  <title>Concept Detective — Your AI Learning Companion</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+
+  <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+  <div class="app-shell">
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+
+      <a class="brand" href="#" aria-label="Concept Detective home">
+        <span class="brand-mark">
+          <span></span><span></span><span></span>
+        </span>
+        <span>concept<span class="brand-light">detective</span></span>
+      </a>
+
+      <div class="side-label">WORKSPACE</div>
+
+      <button class="nav-item active" type="button" id="overview-nav">
+        <span class="nav-icon">⌂</span>
+        Overview
+      </button>
+
+      <button class="nav-item" type="button" id="new-session-nav">
+        <span class="nav-icon">＋</span>
+        New diagnosis
+      </button>
+
+      <button class="nav-item" type="button" id="history-nav">
+        <span class="nav-icon">◷</span>
+        My history
+      </button>
+
+      <div class="side-label side-label-spaced">YOUR LEARNING</div>
+
+      <div class="progress-card">
+        <div class="progress-top">
+          <span>Learning journey</span>
+          <span class="progress-dot"></span>
+        </div>
+
+        <div class="progress-number">Your progress starts here.</div>
+
+        <p>
+          Every problem is a chance to find and strengthen
+          a missing concept.
+        </p>
+
+        <div class="progress-track"><span></span></div>
+        <div class="progress-foot">No sessions yet</div>
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="avatar">S</div>
+
+        <div>
+          <strong>Student workspace</strong>
+          <small>Personal learning space</small>
+        </div>
+
+        <span class="more">···</span>
+      </div>
+
+    </aside>
+
+    <!-- MAIN AREA -->
+    <main class="main-content">
+
+      <!-- TOP BAR -->
+      <header class="topbar">
+
+        <div class="breadcrumb">
+          Workspace
+          <span>/</span>
+          <strong id="breadcrumb-current">Overview</strong>
+        </div>
+
+        <div class="top-actions">
+          <span class="ai-status">
+            <i></i>
+            AI learning assistant
+          </span>
+
+          <button class="help-button" type="button" aria-label="Help">
+            ?
+          </button>
+        </div>
+
+      </header>
+
+      <!-- WELCOME SCREEN -->
+      <section class="welcome-section">
+
+        <div class="eyebrow">
+          <span class="sparkle">✳</span>
+          YOUR PERSONAL AI TUTOR
+        </div>
+
+        <h1>
+          Hey there!<br>
+          What shall we <em>figure out?</em>
+        </h1>
+
+        <p class="welcome-copy">
+          Every difficult problem has a missing piece.
+          Tell me what's confusing you, and we'll work
+          backwards together to find it.
+        </p>
+
+      </section>
+
+      <!-- CHAT COMPOSER -->
+      <section class="workspace-card chat-composer" id="diagnosis">
+
+        <div class="card-heading">
+          <div>
+            <div class="step-label">
+              <span>✳</span>
+              LET'S START A CONVERSATION
+            </div>
+
+            <h2>Tell me what's troubling you.</h2>
+
+            <p>
+              Share a question, a problem, or even a concept
+              that doesn't quite make sense yet.
+            </p>
+          </div>
+
+          <div class="card-illustration" aria-hidden="true">
+            <div class="orbit orbit-one"></div>
+            <div class="orbit orbit-two"></div>
+            <div class="bulb">✳</div>
+            <span class="orbit-dot"></span>
+          </div>
+        </div>
+
+        <form id="problem-form">
+
+          <label class="sr-only" for="problem-input">
+            Your question or problem
+          </label>
+
+          <textarea
+            id="problem-input"
+            maxlength="3000"
+            placeholder="Ask me anything... For example, I don't understand how to solve x² + 5x + 6 = 0. Can you help me figure out where I'm getting stuck?"
+            required
+          ></textarea>
+
+          <div class="input-meta">
+            <span>
+              Don't worry about explaining it perfectly.
+              We'll figure it out together.
+            </span>
+
+            <span id="char-count">0 / 3000</span>
+          </div>
+
+          <div class="form-row">
+
+            <div class="subject-field">
+              <label for="subject-select">
+                SUBJECT <span>(OPTIONAL)</span>
+              </label>
+
+              <select id="subject-select">
+                <option value="">Let AI identify it</option>
+                <option>Mathematics</option>
+                <option>Physics</option>
+                <option>Chemistry</option>
+                <option>Biology</option>
+                <option>Computer Science</option>
+                <option>Other</option>
+              </select>
+            </div>
+
+            <button
+              class="primary-button"
+              type="submit"
+              id="analyse-button"
+            >
+              Start conversation <span>↗</span>
+            </button>
+
+          </div>
+
+        </form>
+
+        <!-- SUGGESTED PROMPTS -->
+        <div class="examples">
+
+          <span class="examples-label">TRY ASKING ABOUT</span>
+
+          <button
+            type="button"
+            class="example-chip"
+            data-example="I don't understand how to solve x² + 5x + 6 = 0. I get confused when factorising."
+          >
+            Quadratic equations <span>↗</span>
+          </button>
+
+          <button
+            type="button"
+            class="example-chip"
+            data-example="I understand the formula for Newton's second law, but I don't know how to apply it to a word problem."
+          >
+            Newton's laws <span>↗</span>
+          </button>
+
+          <button
+            type="button"
+            class="example-chip"
+            data-example="I struggle to understand how a for loop works in Python, especially how the variable changes each time."
+          >
+            Python loops <span>↗</span>
+          </button>
+
+        </div>
+
+      </section>
+
+      <!-- DIAGNOSTIC CONVERSATION / RESULTS -->
+      <section
+        class="result-section hidden"
+        id="result-section"
+        aria-live="polite"
+      >
+
+        <div class="result-header">
+          <div>
+            <div class="step-label">
+              <span>02</span>
+              YOUR DIAGNOSTIC PATH
+            </div>
+
+            <h2>Let's work backwards.</h2>
+          </div>
+
+          <span class="demo-tag">AI DIAGNOSIS</span>
+        </div>
+
+        <p class="result-intro">
+          Let's explore the concepts behind your problem
+          and find the missing piece together.
+        </p>
+
+        <div class="path-card">
+
+          <div class="path-node">
+            <span class="node-number">01</span>
+
+            <div>
+              <strong id="result-topic">Your submitted problem</strong>
+              <small>Starting point</small>
+            </div>
+
+            <span class="node-check">✓</span>
+          </div>
+
+          <div class="path-line"></div>
+
+          <div class="path-node">
+            <span class="node-number">02</span>
+
+            <div>
+              <strong>Prerequisite concepts</strong>
+              <small>Breaking the problem into smaller ideas</small>
+            </div>
+
+            <span class="node-check">↘</span>
+          </div>
+
+          <div class="path-line"></div>
+
+          <div class="path-node highlighted">
+            <span class="node-number">?</span>
+
+            <div>
+              <strong>Find the missing concept</strong>
+              <small>Targeted questions will help locate the gap.</small>
+            </div>
+
+            <span class="node-arrow">→</span>
+          </div>
+
+        </div>
+
+        <div class="next-step-card">
+          <div class="next-icon">✳</div>
+
+          <div>
+            <strong>Your diagnostic session is ready.</strong>
+            <p>
+              I'll ask a few short questions to understand
+              how you're approaching the problem.
+            </p>
+          </div>
+        </div>
+
+        <button class="text-button" type="button" id="start-over">
+          ← Try another problem
+        </button>
+
+      </section>
+
+      <!-- HOW IT WORKS -->
+      <section class="how-section">
+
+        <div class="how-heading">
+
+          <div class="step-label">
+            <span>HOW IT WORKS</span>
+          </div>
+
+          <h2>
+            More than answers.<br>
+            <em>A better way to understand.</em>
+          </h2>
+
+        </div>
+
+        <div class="how-grid">
+
+          <article class="how-card">
+            <div class="how-icon peach">⌕</div>
+            <span>01 / INVESTIGATE</span>
+            <h3>Tell me the problem</h3>
+            <p>
+              Share the question that's giving you trouble.
+              You don't need to know the reason yet.
+            </p>
+          </article>
+
+          <article class="how-card">
+            <div class="how-icon lavender">⌁</div>
+            <span>02 / TRACE BACK</span>
+            <h3>Explore the foundations</h3>
+            <p>
+              I'll ask targeted questions to understand
+              which concepts need attention.
+            </p>
+          </article>
+
+          <article class="how-card">
+            <div class="how-icon mint">✳</div>
+            <span>03 / STRENGTHEN</span>
+            <h3>Learn what was missing</h3>
+            <p>
+              Build understanding through explanations,
+              examples, and a quick knowledge check.
+            </p>
+          </article>
+
+        </div>
+
+      </section>
+
+      <footer>
+        <span>CONCEPT DETECTIVE</span>
+        <span>Understand the why, not just the what.</span>
+      </footer>
+
+    </main>
+
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+
+  <script src="script.js"></script>
+
+</body>
+</html>
